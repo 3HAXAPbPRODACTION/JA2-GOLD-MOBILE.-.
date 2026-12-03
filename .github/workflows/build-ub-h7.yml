@@ -1,4 +1,4 @@
-name: Build JA2 UB H7 Test
+name: Build JA2 UB H7 Test v2
 
 on:
   push:
@@ -45,14 +45,46 @@ jobs:
 
           gradle = "android/app/build.gradle"
           replace_once(gradle, 'applicationId "io.github.ja2stracciatella"',
-                       'applicationId "io.github.ja2stracciatella.ubprobe"')
+                       'applicationId "io.github.ja2stracciatella.ubprobe2"')
           replace_once(gradle, "abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'",
                        "abiFilters 'arm64-v8a'")
           strings = "android/app/src/main/res/values/strings.xml"
-          replace_once(strings, ">JA2 Stracciatella</string>", ">JA2 UB H7 Test</string>")
-          replace_once(strings, ">Jagged Alliance 2 Stracciatella</string>", ">JA2 UB H7 Test</string>")
+          replace_once(strings, ">JA2 Stracciatella</string>", ">JA2 UB H7 Test v2</string>")
+          replace_once(strings, ">Jagged Alliance 2 Stracciatella</string>", ">JA2 UB H7 Test v2</string>")
           replace_once("assets/externalized/game.json", '"start_sector": "A9"',
                        '"start_sector": "H7"')
+
+          slf = "rust/stracciatella/src/vfs/slf.rs"
+          ctor = "    pub fn new(mut slf_file: Box<dyn VfsFile>) -> io::Result<Arc<SlfFs>> {"
+          replace_once(slf, ctor, """    pub fn new(slf_file: Box<dyn VfsFile>) -> io::Result<Arc<SlfFs>> {
+                  Self::new_inner(slf_file, false)
+              }
+              pub(super) fn new_with_ub_h7_alias(slf_file: Box<dyn VfsFile>) -> io::Result<Arc<SlfFs>> {
+                  Self::new_inner(slf_file, true)
+              }
+              fn new_inner(mut slf_file: Box<dyn VfsFile>, ub_h7_alias: bool) -> io::Result<Arc<SlfFs>> {""")
+          replace_once(slf, "let entries: HashMap<_, _> = header", "let mut entries: HashMap<_, _> = header")
+          mount = "        Ok(Arc::new(SlfFs {"
+          replace_once(slf, mount, """        if ub_h7_alias {
+                      let target = Nfc::caseless_path("maps/h7.dat");
+                      if !entries.contains_key(&target) {
+                          let candidates: Vec<_> = entries.iter()
+                              .filter(|(_, entry)| entry.path.as_str().rsplit('/').next() == Some("h7.dat"))
+                              .map(|(p, entry)| ((*p).clone(), entry.offset, entry.length))
+                              .collect();
+                          if let [(source, offset, length)] = candidates.as_slice() {
+                              log::info!("UB H7 probe: alias {} -> maps/h7.dat", source.as_str());
+                              entries.insert(target.clone(), SlfFsEntry {
+                                  path: target, offset: *offset, length: *length,
+                              });
+                          } else {
+                              let sample: Vec<_> = entries.keys().take(12).map(|p| p.as_str()).collect();
+                              log::warn!("UB H7 probe: {} H7 entries, archive prefix '{}', sample {:?}",
+                                  candidates.len(), prefix.as_str(), sample);
+                          }
+                      }
+                  }
+          """ + mount)
 
           base_slf = '        self.add_slf_files_from(data_dir_layer, true)?;'
           ub_mount = """        // Prefer the local Unfinished Business maps over the base archives.
@@ -60,7 +92,8 @@ jobs:
                   let ub_maps = data_dir_layer
                       .open(&Nfc::caseless_path("Campaigns/Unfinished Business/Maps.slf"))
                       .map_err(|error| VfsInitError { path: ub_maps_path.clone(), error })?;
-                  let ub_layer = self.add_slf(ub_maps)?;
+                  let ub_layer = SlfFs::new_with_ub_h7_alias(ub_maps)
+                      .map_err(|error| VfsInitError { path: ub_maps_path.clone(), error })?;
                   let h7 = Nfc::caseless_path("maps/h7.dat");
                   if !ub_layer.exists(&h7).map_err(|error| VfsInitError {
                       path: ub_maps_path.clone(),
@@ -71,7 +104,8 @@ jobs:
                           error: io::Error::new(ErrorKind::NotFound, "UB archive does not expose maps/h7.dat"),
                       });
                   }
-                  info!("UB H7 probe: found maps/h7.dat in local campaign archive");
+                  self.entries.push(ub_layer);
+                  info!("UB H7 probe v2: mounted H7 from local campaign archive");
           """
           replace_once("rust/stracciatella/src/vfs/mod.rs", base_slf, ub_mount + base_slf)
           PY
@@ -97,13 +131,13 @@ jobs:
           mkdir -p output
           apk=$(find engine/android/app/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -n "$apk"
-          cp "$apk" output/JA2-UB-H7-Test-arm64.apk
-          unzip -Z1 output/JA2-UB-H7-Test-arm64.apk > apk-contents.txt
+          cp "$apk" output/JA2-UB-H7-Test-v2-arm64.apk
+          unzip -Z1 output/JA2-UB-H7-Test-v2-arm64.apk > apk-contents.txt
           grep -q '^lib/arm64-v8a/libja2.so$' apk-contents.txt
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: JA2-UB-H7-Test
+          name: JA2-UB-H7-Test-v2
           path: output/
           if-no-files-found: error
