@@ -1,0 +1,109 @@
+name: Build JA2 UB H7 Test
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-ub-h7.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Fetch Stracciatella
+        uses: actions/checkout@v4
+        with:
+          repository: ja2-stracciatella/ja2-stracciatella
+          ref: 3aa6fbbeb834ef5196a31ffea22969d9f50a4aa1
+          path: engine
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configure separate H7 test app
+        working-directory: engine
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def replace_once(file, old, new):
+              path = Path(file)
+              source = path.read_text(encoding="utf-8")
+              if source.count(old) != 1:
+                  raise SystemExit(f"Unexpected upstream content in {file}: {old!r}")
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+          gradle = "android/app/build.gradle"
+          replace_once(gradle, 'applicationId "io.github.ja2stracciatella"',
+                       'applicationId "io.github.ja2stracciatella.ubprobe"')
+          replace_once(gradle, "abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'",
+                       "abiFilters 'arm64-v8a'")
+          strings = "android/app/src/main/res/values/strings.xml"
+          replace_once(strings, ">JA2 Stracciatella</string>", ">JA2 UB H7 Test</string>")
+          replace_once(strings, ">Jagged Alliance 2 Stracciatella</string>", ">JA2 UB H7 Test</string>")
+          replace_once("assets/externalized/game.json", '"start_sector": "A9"',
+                       '"start_sector": "H7"')
+
+          base_slf = '        self.add_slf_files_from(data_dir_layer, true)?;'
+          ub_mount = """        // Prefer the local Unfinished Business maps over the base archives.
+                  let ub_maps_path = PathBuf::from("Campaigns/Unfinished Business/Maps.slf");
+                  let ub_maps = data_dir_layer
+                      .open(&Nfc::caseless_path("Campaigns/Unfinished Business/Maps.slf"))
+                      .map_err(|error| VfsInitError { path: ub_maps_path.clone(), error })?;
+                  let ub_layer = self.add_slf(ub_maps)?;
+                  let h7 = Nfc::caseless_path("maps/h7.dat");
+                  if !ub_layer.exists(&h7).map_err(|error| VfsInitError {
+                      path: ub_maps_path.clone(),
+                      error,
+                  })? {
+                      return Err(VfsInitError {
+                          path: ub_maps_path,
+                          error: io::Error::new(ErrorKind::NotFound, "UB archive does not expose maps/h7.dat"),
+                      });
+                  }
+                  info!("UB H7 probe: found maps/h7.dat in local campaign archive");
+          """
+          replace_once("rust/stracciatella/src/vfs/mod.rs", base_slf, ub_mount + base_slf)
+          PY
+
+      - name: Prepare Android SDK and ARM64
+        working-directory: engine
+        shell: bash
+        run: |
+          ndk=$(sed -nE 's/.*ndkVersion "([^"]+)".*/\1/p' android/app/build.gradle)
+          sdk=$(sed -nE 's/.*compileSdkVersion ([0-9]+).*/\1/p' android/app/build.gradle)
+          test -n "$ndk" && test -n "$sdk"
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --install "ndk;$ndk" "platforms;android-$sdk" "cmake;3.22.1"
+          rustup target add aarch64-linux-android
+          chmod +x android/gradlew
+
+      - name: Compile debug APK
+        working-directory: engine/android
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify and package APK
+        shell: bash
+        run: |
+          mkdir -p output
+          apk=$(find engine/android/app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$apk"
+          cp "$apk" output/JA2-UB-H7-Test-arm64.apk
+          unzip -Z1 output/JA2-UB-H7-Test-arm64.apk > apk-contents.txt
+          grep -q '^lib/arm64-v8a/libja2.so$' apk-contents.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JA2-UB-H7-Test
+          path: output/
+          if-no-files-found: error
