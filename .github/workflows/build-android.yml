@@ -35,10 +35,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       
-      - name: Set up Android SDK
-      
-        uses: android-actions/setup-android@v3
-
       - name: Prepare Android SDK and ARM64 build
         shell: bash
         run: |
@@ -47,7 +43,7 @@ jobs:
           ndk=$(sed -nE 's/.*ndkVersion "([^"]+)".*/\1/p' android/app/build.gradle)
           sdk=$(sed -nE 's/.*compileSdkVersion ([0-9]+).*/\1/p' android/app/build.gradle)
           test -n "$ndk" && test -n "$sdk"
-          sdkmanager --install "ndk;$ndk" "platforms;android-$sdk" "cmake;3.22.1"
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --install "ndk;$ndk" "platforms;android-$sdk" "cmake;3.22.1"
           sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" android/app/build.gradle
           grep -F "abiFilters 'arm64-v8a'" android/app/build.gradle
           rustup target add aarch64-linux-android
