@@ -1,0 +1,71 @@
+name: Build JA2 Gold Mobile APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine_ref:
+        description: 'Stracciatella branch, tag or commit'
+        default: 'master'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Fetch engine source
+        uses: actions/checkout@v4
+        with:
+          repository: ja2-stracciatella/ja2-stracciatella
+          ref: ${{ inputs.engine_ref }}
+          path: engine
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK and ARM64 build
+        shell: bash
+        run: |
+          cd engine
+          git rev-parse HEAD | tee ../engine-commit.txt
+          ndk=$(sed -nE 's/.*ndkVersion "([^"]+)".*/\1/p' android/app/build.gradle)
+          sdk=$(sed -nE 's/.*compileSdkVersion ([0-9]+).*/\1/p' android/app/build.gradle)
+          test -n "$ndk" && test -n "$sdk"
+          sdkmanager --install "ndk;$ndk" "platforms;android-$sdk" "cmake;3.22.1"
+          sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" android/app/build.gradle
+          grep -F "abiFilters 'arm64-v8a'" android/app/build.gradle
+          rustup target add aarch64-linux-android
+          rustc --version
+          chmod +x android/gradlew
+
+      - name: Compile debug APK
+        working-directory: engine/android
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify and package APK
+        shell: bash
+        run: |
+          mkdir -p output
+          apk=$(find engine/android/app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$apk"
+          cp "$apk" output/JA2-Gold-Mobile-0.1-arm64-debug.apk
+          unzip -Z1 output/*.apk > apk-contents.txt
+          grep -q '^lib/arm64-v8a/libja2.so$' apk-contents.txt
+          cp engine-commit.txt output/
+          (cd output && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JA2-Gold-Mobile-0.1
+          path: output/
+          if-no-files-found: error
