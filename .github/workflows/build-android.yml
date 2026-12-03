@@ -36,6 +36,10 @@ jobs:
           java-version: '17'
 
       - name: Prepare Android SDK and ARM64 build
+      
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        
         shell: bash
         run: |
           cd engine
