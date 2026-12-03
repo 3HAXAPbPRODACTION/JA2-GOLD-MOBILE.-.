@@ -1,6 +1,9 @@
 name: Build JA2 Gold Mobile APK
 
 on:
+push:
+    branches: [main]
+    paths: ['.github/workflows/build-android.yml']
   workflow_dispatch:
     inputs:
       engine_ref:
@@ -21,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ja2-stracciatella/ja2-stracciatella
-          ref: ${{ inputs.engine_ref }}
+          ref: ${{ inputs.engine_ref || 'master' }}
           path: engine
           submodules: recursive
           persist-credentials: false
